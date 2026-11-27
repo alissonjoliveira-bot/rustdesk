@@ -71,18 +71,37 @@ jobs:
         with:
           submodules: recursive
 
-      - name: Configurar servidor e chave proprios
+      - name: Configurar servidor, chave e API proprios
         shell: pwsh
         run: |
-          $file = "libs/hbb_common/src/config.rs"
-          $content = Get-Content $file -Raw
-          $content = $content -replace '(?s)pub const RENDEZVOUS_SERVERS:.*?;', 'pub const RENDEZVOUS_SERVERS: &[&str] = &["rustdesk.sistemasmcz.com.br"];'
-          $content = $content -replace '(?s)pub const RS_PUB_KEY:.*?;', 'pub const RS_PUB_KEY: &str = "MAQyNZ3UQCTGAqz4jPJAqSxiXoJgwxoyYtCBlprw4jQ=";'
-          Set-Content $file $content -NoNewline
-          $check = Select-String -Path $file -Pattern "rustdesk\.sistemasmcz\.com\.br|MAQyNZ3UQCTGAqz4jPJAqSxiXoJgwxoyYtCBlprw4jQ="
-          $check
-          if ($check.Count -lt 2) {
-            Write-Error "Falha ao injetar servidor ou chave publica em $file"
+          # 1. Servidor ID/Relay e Chave Publica
+          $configFile = "libs/hbb_common/src/config.rs"
+          $config = Get-Content $configFile -Raw
+          $config = $config -replace '(?s)pub const RENDEZVOUS_SERVERS:.*?;', 'pub const RENDEZVOUS_SERVERS: &[&str] = &["rustdesk.sistemasmcz.com.br"];'
+          $config = $config -replace '(?s)pub const RS_PUB_KEY:.*?;', 'pub const RS_PUB_KEY: &str = "MAQyNZ3UQCTGAqz4jPJAqSxiXoJgwxoyYtCBlprw4jQ=";'
+          Set-Content $configFile $config -NoNewline
+
+          $checkConfig = Select-String -Path $configFile -Pattern "rustdesk\.sistemasmcz\.com\.br|MAQyNZ3UQCTGAqz4jPJAqSxiXoJgwxoyYtCBlprw4jQ="
+          $checkConfig
+          if ($checkConfig.Count -lt 2) {
+            Write-Error "Falha ao injetar servidor ou chave publica em $configFile"
+            exit 1
+          }
+
+          # 2. Servidor API padrao (usado quando o campo API estiver vazio no cliente)
+          $commonFile = "src/common.rs"
+          $common = Get-Content $commonFile -Raw
+          if ($common -match '(?m)^(pub\s+fn\s+get_api_server\s*\(\s*(\w+)\s*:\s*(?:String|&str)[^)]*\)\s*->\s*String\s*\{)') {
+            $sig = $Matches[1]
+            $param = $Matches[2]
+            $inject = "$sig`n    if $param.trim().is_empty() { return `"https://console.sistemasmcz.com.br`".to_owned(); }"
+            $common = $common.Replace($sig, $inject)
+            Set-Content $commonFile $common -NoNewline
+            Write-Host "API Server injetado com sucesso em $commonFile (parametro: $param)"
+            Select-String -Path $commonFile -Pattern "console\.sistemasmcz\.com\.br"
+          } else {
+            Write-Error "Assinatura de get_api_server nao encontrada em $commonFile."
+            Select-String -Path $commonFile -Pattern "fn get_api_server" -Context 0,5
             exit 1
           }
 
